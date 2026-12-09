@@ -16,7 +16,6 @@ import {
 } from "electron";
 import { ShortcutBinding } from "../src/lib/shortcuts";
 import { registerMediaContextHandlers } from "./ai/mediaContextService";
-import { getSession as getCreatorSession } from "./claude-runtime/creator";
 import {
 	loadAndRegisterGlobalShortcut,
 	registerOpenAppShortcut,
@@ -25,7 +24,8 @@ import {
 import { mainT, setMainLocale } from "./i18n";
 import { registerAIHandlers } from "./ipc/aiHandlers";
 import { registerCaptureHandlers } from "./ipc/captureHandlers";
-import { registerClaudeHandlers } from "./ipc/claudeHandlers";
+import { registerClaudeEditHandlers } from "./ipc/claudeEditHandlers";
+import { registerCreatorHandlers } from "./ipc/creatorHandlers";
 import { registerDemoHandlers } from "./ipc/demoHandlers";
 import { registerExportHandlers } from "./ipc/exportHandlers";
 import { registerFfmpegHandlers } from "./ipc/ffmpegHandlers";
@@ -890,32 +890,25 @@ ipcMain.handle("open-ai-video-creator", () => {
 });
 
 /**
- * Hand a finished scene to the editor. An editor window is created when none
- * is open, so the creator works as an entry point on a fresh launch — the
- * renderer registers its listener during boot, so the send is deferred until
- * the window has finished loading.
+ * Hand a file the AI made to the editor. An editor window is created when
+ * none is open, so the creator works as an entry point on a fresh launch —
+ * the renderer registers its listener during boot, so the send is deferred
+ * until the window has finished loading.
  */
-ipcMain.handle("claude-insert-into-editor", (_event, sessionId: string) => {
-	const session = getCreatorSession(sessionId);
-	if (!session?.videoPath) {
-		return { success: false, error: "That scene has not been rendered yet." };
-	}
-
-	const payload = { videoPath: session.videoPath, title: session.storyboard?.title ?? "AI scene" };
+function openInEditorFromCreator(videoPath: string, title: string) {
+	const payload = { videoPath, title };
 	const existing = getFocusedEditorWindow() ?? getFirstEditorWindow();
 	if (existing && !existing.isDestroyed()) {
 		if (existing.isMinimized()) existing.restore();
 		existing.focus();
 		existing.webContents.send("claude-insert-clip", payload);
-		return { success: true };
+		return;
 	}
-
 	const editor = createEditorWindowWrapper();
 	editor.webContents.once("did-finish-load", () => {
 		if (!editor.isDestroyed()) editor.webContents.send("claude-insert-clip", payload);
 	});
-	return { success: true };
-});
+}
 
 function switchToHudWrapper() {
 	// Show the HUD directly — showMainWindow() prefers editor windows, which
@@ -1223,8 +1216,10 @@ app.whenReady().then(async () => {
 	// Shared, picker-approved image/video references for AI Chat and Creator.
 	registerMediaContextHandlers();
 
-	// AI Video Creator — orchestrates the user's own Claude Code install.
-	registerClaudeHandlers();
+	// AI Creator — a chat with the user's own Claude Code or Codex; we only show what it makes.
+	registerCreatorHandlers(openInEditorFromCreator);
+	// Claude edit — Claude edits footage with its own tools; the editor draws project.json.
+	registerClaudeEditHandlers();
 
 	// Demo handlers
 	registerDemoHandlers(getFocusedEditorWindow);

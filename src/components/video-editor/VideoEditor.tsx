@@ -111,6 +111,14 @@ import {
 import { getTestId } from "@/utils/getTestId";
 import { AIChatPanel, type EditTool } from "./AIChatPanel";
 import { AIPanelSidebar } from "./AIPanelSidebar";
+import { ClaudeEditPanel } from "./ClaudeEditPanel";
+import {
+	CLAUDE_CAPTION_TRACK_ID,
+	cutKey,
+	editorToProject,
+	formatAspectRatio,
+	projectToEditor,
+} from "./claudeEdit";
 import { EditorEmptyState } from "./EditorEmptyState";
 import { ExportDialog } from "./ExportDialog";
 import {
@@ -348,6 +356,12 @@ export default function VideoEditor() {
 	// AI panel state
 	const [showAIPanel, setShowAIPanel] = useState(false);
 	const [aiPanelMode, setAIPanelMode] = useState<"chat" | "tools">("tools");
+	// Claude edit: the session whose project.json this timeline is showing
+	const [claudeSession, setClaudeSession] = useState<
+		import("../../../electron/claude-runtime/edit/editSession").EditSession | null
+	>(null);
+	// The provider-based chat, for people without Claude Code
+	const [basicChat, setBasicChat] = useState(false);
 	// Right inspector state (driven by the far-left tool rail)
 	const [inspectorOpen, setInspectorOpen] = useState(true);
 	const [showCropDialog, setShowCropDialog] = useState(false);
@@ -1864,13 +1878,102 @@ export default function VideoEditor() {
 		}
 	}, []);
 
-	// Master timeline duration: max of primary video and furthest clip end
+	// Master timeline duration: max of primary video and furthest clip end.
+	// A Claude cut is the whole timeline, so the (often far longer) source it
+	// was cut from must not stretch the timeline past the last clip.
+	const claudeBound = claudeSession !== null;
 	const masterDuration = useMemo(() => {
 		const clips = editorState.videoClips;
 		if (clips.length === 0) return duration;
 		const furthestClipEndSec = Math.max(...clips.map((c) => (c.offsetMs + c.durationMs) / 1000));
-		return Math.max(duration, furthestClipEndSec);
-	}, [duration, editorState.videoClips]);
+		return claudeBound ? furthestClipEndSec : Math.max(duration, furthestClipEndSec);
+	}, [duration, editorState.videoClips, claudeBound]);
+
+	// ── Claude edit: project.json ⇄ timeline ──
+	//
+	// Claude writes project.json; every validated version arrives here and
+	// becomes the editor's clips, speed regions, and captions in one undo
+	// step. When the user reworks the cut by hand, the timeline is written
+	// back so Claude's next turn starts from what the user sees. The cut key
+	// stops the two directions from echoing each other.
+	const editorStateRef = useRef(editorState);
+	editorStateRef.current = editorState;
+	const claudeCutKeyRef = useRef<string | null>(null);
+	const claudeFormatAppliedRef = useRef<string | null>(null);
+	const claudeSessionId = claudeSession?.id ?? null;
+
+	useEffect(() => {
+		if (!window.electronAPI?.onClaudeEditSession) return;
+		return window.electronAPI.onClaudeEditSession((next) => {
+			setClaudeSession((current) => (current && current.id === next.id ? next : current));
+		});
+	}, []);
+
+	const claudeProject = claudeSession?.project;
+	const claudeRoot = claudeSession?.root;
+	useEffect(() => {
+		if (!claudeProject || !claudeRoot || !claudeSessionId) return;
+		const cut = projectToEditor(claudeProject, claudeRoot);
+		if (cut.videoClips.length === 0) return;
+		const key = cutKey(cut.videoClips, cut.speedRegions);
+		claudeCutKeyRef.current = key;
+		const current = editorStateRef.current;
+		const firstApply = claudeFormatAppliedRef.current !== claudeSessionId;
+		claudeFormatAppliedRef.current = claudeSessionId;
+		const captionText = (track: typeof cut.captionTrack) =>
+			track?.id === CLAUDE_CAPTION_TRACK_ID
+				? JSON.stringify(track.lines.map((line) => [line.startMs, line.endMs, line.words.length]))
+				: "";
+		const captionsChanged =
+			captionText(cut.captionTrack) !== captionText(current.captionTrack ?? null);
+		if (
+			key === cutKey(current.videoClips, current.speedRegions) &&
+			!captionsChanged &&
+			!firstApply
+		) {
+			return;
+		}
+		pushState((prev) => ({
+			videoClips: cut.videoClips,
+			speedRegions: [
+				// Speed regions are master-time; a new cut moves everything under them.
+				...cut.speedRegions,
+			],
+			...(cut.captionTrack
+				? { captionTrack: cut.captionTrack }
+				: prev.captionTrack?.id === CLAUDE_CAPTION_TRACK_ID
+					? { captionTrack: null }
+					: {}),
+			...(firstApply ? { aspectRatio: formatAspectRatio(claudeProject.format) } : {}),
+		}));
+	}, [claudeProject, claudeRoot, claudeSessionId, pushState]);
+
+	const claudeStatus = claudeSession?.status;
+	useEffect(() => {
+		if (!claudeSession?.project || claudeStatus !== "idle") return;
+		const key = cutKey(editorState.videoClips, editorState.speedRegions);
+		if (claudeCutKeyRef.current === null || key === claudeCutKeyRef.current) return;
+		const session = claudeSession;
+		const timer = window.setTimeout(() => {
+			const { project, skipped } = editorToProject(
+				session.project as NonNullable<typeof session.project>,
+				session.root,
+				editorState.videoClips,
+				editorState.speedRegions,
+			);
+			if (project.clips.length === 0) return;
+			claudeCutKeyRef.current = key;
+			if (skipped.length > 0) {
+				toast.message(
+					`${skipped.length} clip${skipped.length === 1 ? " isn't" : "s aren't"} part of the Claude session, so Claude won't see ${skipped.length === 1 ? "it" : "them"}.`,
+				);
+			}
+			void window.electronAPI.claudeEditSaveProject(session.id, project).then((result) => {
+				if (result.success && result.session) setClaudeSession(result.session);
+			});
+		}, 800);
+		return () => window.clearTimeout(timer);
+	}, [claudeSession, claudeStatus, editorState.videoClips, editorState.speedRegions]);
 
 	// Total duration includes intro prefix + main content
 	const totalDuration = useMemo(() => {
@@ -4285,36 +4388,60 @@ export default function VideoEditor() {
 											{/* Settings or AI panel content */}
 											{showAIPanel ? (
 												<div className="flex-1 min-h-0 flex flex-col">
-													{aiPanelMode === "chat" ? (
-														<AIChatPanel
-															editTools={aiEditTools}
-															currentVideoPath={videoPath}
-															currentVideoDuration={duration}
-															currentVideoTime={currentTime}
-															mediaContext={
-																videoPath
-																	? [
-																			{
-																				id: "current-video",
-																				kind: "video",
-																				role: "source-footage",
-																				label: "Current video loaded in the editor",
-																				durationSeconds: duration,
-																				visualSummary:
-																					"The source footage is loaded in the editor. Use the available seek and editing tools when the user asks about a specific moment.",
-																				transcriptExcerpt: editorState.captionTrack
-																					? editorState.captionTrack.lines
-																							.map((line) =>
-																								line.words.map((word) => word.text).join(" "),
-																							)
-																							.join(" ")
-																							.slice(0, 6_000)
-																					: undefined,
-																			},
-																		]
-																	: []
+													{aiPanelMode === "chat" && !basicChat ? (
+														<ClaudeEditPanel
+															session={claudeSession}
+															onBind={(session) => {
+																claudeCutKeyRef.current = null;
+																setClaudeSession(session);
+															}}
+															currentVideoSourcePath={
+																videoSourcePath ?? (videoPath ? fromFileUrl(videoPath) : null)
 															}
+															currentTimeMs={currentTime * 1000}
+															timelineDurationMs={masterDuration * 1000}
+															onSeek={(timeMs) => handleSeek(timeMs / 1000)}
+															onOpenBasicChat={() => setBasicChat(true)}
 														/>
+													) : aiPanelMode === "chat" ? (
+														<div className="flex-1 min-h-0 flex flex-col">
+															<button
+																type="button"
+																onClick={() => setBasicChat(false)}
+																className="border-b border-white/5 px-3 py-1.5 text-left text-[11px] text-[#9F9DFF] hover:bg-white/5"
+															>
+																← Back to Claude
+															</button>
+															<AIChatPanel
+																editTools={aiEditTools}
+																currentVideoPath={videoPath}
+																currentVideoDuration={duration}
+																currentVideoTime={currentTime}
+																mediaContext={
+																	videoPath
+																		? [
+																				{
+																					id: "current-video",
+																					kind: "video",
+																					role: "source-footage",
+																					label: "Current video loaded in the editor",
+																					durationSeconds: duration,
+																					visualSummary:
+																						"The source footage is loaded in the editor. Use the available seek and editing tools when the user asks about a specific moment.",
+																					transcriptExcerpt: editorState.captionTrack
+																						? editorState.captionTrack.lines
+																								.map((line) =>
+																									line.words.map((word) => word.text).join(" "),
+																								)
+																								.join(" ")
+																								.slice(0, 6_000)
+																						: undefined,
+																				},
+																			]
+																		: []
+																}
+															/>
+														</div>
 													) : (
 														<AIPanelSidebar
 															editorState={editorState}

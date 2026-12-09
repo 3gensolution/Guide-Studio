@@ -17,9 +17,9 @@ import { ShortcutsProvider } from "./contexts/ShortcutsContext";
 import { loadAllCustomFonts } from "./lib/customFonts";
 
 const VideoEditor = lazy(() => import("./components/video-editor/VideoEditor"));
-const AIVideoCreatorWorkspace = lazy(() =>
-	import("./components/recording/AIVideoCreatorWorkspace").then((module) => ({
-		default: module.AIVideoCreatorWorkspace,
+const AICreator = lazy(() =>
+	import("./components/creator/AICreator").then((module) => ({
+		default: module.AICreator,
 	})),
 );
 const ShortcutsConfigDialog = lazy(() =>
@@ -115,11 +115,11 @@ export default function App() {
 					<Suspense
 						fallback={
 							<div className="flex h-screen items-center justify-center bg-[#1C1917] text-sm text-white/50">
-								Loading AI Video Creator…
+								Loading AI Creator…
 							</div>
 						}
 					>
-						<AIVideoCreatorWorkspace onClose={() => window.close()} />
+						<AICreator />
 					</Suspense>
 				);
 			case "editor":

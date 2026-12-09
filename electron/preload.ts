@@ -819,61 +819,106 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		return ipcRenderer.invoke("ai-generate-video-batch", clips);
 	},
 
-	// ── AI Video Creator (drives the user's own Claude Code or Codex install) ──
+	// ── AI Creator (a chat with the user's own Claude Code or Codex install) ──
 	agentDetect: () => ipcRenderer.invoke("agent-detect"),
-	claudeSkills: () => ipcRenderer.invoke("claude-skills"),
-	claudePlan: (input: {
-		request: string;
-		agent?: "claude" | "codex";
-		format?: "landscape" | "vertical" | "square";
-		targetSeconds?: number;
-		model?: string;
-		look?: "animated" | "motion" | "cards" | "whiteboard";
-		creativeSkill?: "explainer-motion" | "product-launch" | "product-update" | "brand-reveal";
-		visualSource?: "stock" | "generated";
-		referenceAssetIds?: string[];
-	}) => ipcRenderer.invoke("claude-plan", input),
-	claudePreview: (sessionId: string) => ipcRenderer.invoke("claude-preview", sessionId),
-	claudeReviewShots: (sessionId: string, updates: unknown) =>
-		ipcRenderer.invoke("claude-review-shots", sessionId, updates),
-	claudeAnimatedRevise: (sessionId: string, input: { instruction: string; sceneId?: string }) =>
-		ipcRenderer.invoke("claude-animated-revise", sessionId, input),
-	claudeAnimatedSetValues: (
+	creatorCreate: (input: { agent: "claude" | "codex"; model?: string }) =>
+		ipcRenderer.invoke("creator-create", input),
+	creatorSetAgent: (sessionId: string, input: { agent: "claude" | "codex"; model?: string }) =>
+		ipcRenderer.invoke("creator-set-agent", sessionId, input),
+	creatorSend: (
 		sessionId: string,
-		input: { sceneId?: string; values: Record<string, string | number | boolean> },
-	) => ipcRenderer.invoke("claude-animated-set-values", sessionId, input),
-	claudeSetFinishing: (sessionId: string, input: unknown) =>
-		ipcRenderer.invoke("claude-set-finishing", sessionId, input),
-	claudeRender: (sessionId: string) => ipcRenderer.invoke("claude-render", sessionId),
-	claudeCreateMaster: (sessionId: string) => ipcRenderer.invoke("claude-create-master", sessionId),
-	claudeCreateInterchange: (sessionId: string) =>
-		ipcRenderer.invoke("claude-create-interchange", sessionId),
-	claudeSession: (sessionId: string) => ipcRenderer.invoke("claude-session", sessionId),
-	claudeSessions: () => ipcRenderer.invoke("claude-sessions"),
-	claudeCancel: (sessionId: string) => ipcRenderer.invoke("claude-cancel", sessionId),
-	claudeDiscard: (sessionId: string) => ipcRenderer.invoke("claude-discard", sessionId),
-	claudeClearMedia: (sessionId: string) => ipcRenderer.invoke("claude-clear-media", sessionId),
-	claudeInsertIntoEditor: (sessionId: string) =>
-		ipcRenderer.invoke("claude-insert-into-editor", sessionId),
-	onClaudeActivity: (
-		callback: (activity: import("./claude-runtime/events").ClaudeActivity) => void,
+		input: {
+			text: string;
+			marks?: import("./claude-runtime/create/creatorWorkspace").CreatorMark[];
+		},
+	) => ipcRenderer.invoke("creator-send", sessionId, input),
+	creatorAttach: (sessionId: string) => ipcRenderer.invoke("creator-attach", sessionId),
+	creatorRemoveAttachment: (sessionId: string, relPath: string) =>
+		ipcRenderer.invoke("creator-remove-attachment", sessionId, relPath),
+	creatorFrame: (sessionId: string, relPath: string, atMs?: number) =>
+		ipcRenderer.invoke("creator-frame", sessionId, relPath, atMs),
+	creatorOpenInEditor: (sessionId: string, relPath: string) =>
+		ipcRenderer.invoke("creator-open-in-editor", sessionId, relPath),
+	creatorReveal: (sessionId: string, relPath?: string) =>
+		ipcRenderer.invoke("creator-reveal", sessionId, relPath),
+	creatorGet: (sessionId: string) => ipcRenderer.invoke("creator-get", sessionId),
+	creatorList: () => ipcRenderer.invoke("creator-list"),
+	creatorCancel: (sessionId: string) => ipcRenderer.invoke("creator-cancel", sessionId),
+	creatorDiscard: (sessionId: string) => ipcRenderer.invoke("creator-discard", sessionId),
+	onCreatorSession: (
+		callback: (session: import("./claude-runtime/create/creatorSession").CreatorSession) => void,
 	) => {
-		const listener = (_: unknown, activity: import("./claude-runtime/events").ClaudeActivity) =>
-			callback(activity);
-		ipcRenderer.on("claude-activity", listener);
-		return () => ipcRenderer.removeListener("claude-activity", listener);
+		const listener = (
+			_: unknown,
+			session: import("./claude-runtime/create/creatorSession").CreatorSession,
+		) => callback(session);
+		ipcRenderer.on("creator-session", listener);
+		return () => ipcRenderer.removeListener("creator-session", listener);
 	},
-	onClaudeRenderProgress: (callback: (payload: { sessionId: string; percent: number }) => void) => {
-		const listener = (_: unknown, payload: { sessionId: string; percent: number }) =>
-			callback(payload);
-		ipcRenderer.on("claude-render-progress", listener);
-		return () => ipcRenderer.removeListener("claude-render-progress", listener);
+	onCreatorActivity: (
+		callback: (payload: {
+			sessionId: string;
+			activity: import("./claude-runtime/events").ClaudeActivity;
+		}) => void,
+	) => {
+		const listener = (
+			_: unknown,
+			payload: { sessionId: string; activity: import("./claude-runtime/events").ClaudeActivity },
+		) => callback(payload);
+		ipcRenderer.on("creator-activity", listener);
+		return () => ipcRenderer.removeListener("creator-activity", listener);
 	},
 	onClaudeInsertClip: (callback: (payload: { videoPath: string; title: string }) => void) => {
 		const listener = (_: unknown, payload: { videoPath: string; title: string }) =>
 			callback(payload);
 		ipcRenderer.on("claude-insert-clip", listener);
 		return () => ipcRenderer.removeListener("claude-insert-clip", listener);
+	},
+
+	// ── Claude edit ──
+	claudeEditCreate: (input: {
+		useEditorVideo?: string;
+		format?: "landscape" | "vertical" | "square";
+		model?: string;
+		title?: string;
+	}) => ipcRenderer.invoke("claude-edit-create", input),
+	claudeEditSend: (
+		sessionId: string,
+		input: {
+			text: string;
+			highlights?: import("./claude-runtime/edit/editTurn").EditHighlight[];
+		},
+	) => ipcRenderer.invoke("claude-edit-send", sessionId, input),
+	claudeEditSaveProject: (sessionId: string, project: unknown) =>
+		ipcRenderer.invoke("claude-edit-save-project", sessionId, project),
+	claudeEditFrame: (sessionId: string, timelineMs: number) =>
+		ipcRenderer.invoke("claude-edit-frame", sessionId, timelineMs),
+	claudeEditGet: (sessionId: string) => ipcRenderer.invoke("claude-edit-get", sessionId),
+	claudeEditList: () => ipcRenderer.invoke("claude-edit-list"),
+	claudeEditCancel: (sessionId: string) => ipcRenderer.invoke("claude-edit-cancel", sessionId),
+	claudeEditDiscard: (sessionId: string) => ipcRenderer.invoke("claude-edit-discard", sessionId),
+	onClaudeEditSession: (
+		callback: (session: import("./claude-runtime/edit/editSession").EditSession) => void,
+	) => {
+		const listener = (
+			_: unknown,
+			session: import("./claude-runtime/edit/editSession").EditSession,
+		) => callback(session);
+		ipcRenderer.on("claude-edit-session", listener);
+		return () => ipcRenderer.removeListener("claude-edit-session", listener);
+	},
+	onClaudeEditActivity: (
+		callback: (payload: {
+			sessionId: string;
+			activity: import("./claude-runtime/events").ClaudeActivity;
+		}) => void,
+	) => {
+		const listener = (
+			_: unknown,
+			payload: { sessionId: string; activity: import("./claude-runtime/events").ClaudeActivity },
+		) => callback(payload);
+		ipcRenderer.on("claude-edit-activity", listener);
+		return () => ipcRenderer.removeListener("claude-edit-activity", listener);
 	},
 
 	// ── Music library ──

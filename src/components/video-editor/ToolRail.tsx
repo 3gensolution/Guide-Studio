@@ -58,7 +58,7 @@ export function ToolRail({
 	const aiItems: RailItem[] = [
 		{ id: "polish", label: "Magic Polish", icon: Wand2, disabled: polishDisabled, accent: true },
 		{ id: "ai", label: "AI Tools", icon: Sparkles, accent: true },
-		{ id: "chat", label: "AI Chat", icon: MessageSquare, accent: true },
+		{ id: "chat", label: "Edit with Claude", icon: MessageSquare, accent: true },
 		// Opens the creator in its own window. The project stays loaded behind
 		// it, so a generated scene lands on this timeline rather than replacing
 		// what the user is already editing.

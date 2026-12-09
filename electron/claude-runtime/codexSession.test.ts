@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCodexArgs } from "./codexSession";
+import { buildCodexArgs, buildCodexResumeArgs } from "./codexSession";
 
 describe("buildCodexArgs", () => {
 	const args = buildCodexArgs("do the thing", "/tmp/session");
@@ -37,5 +37,23 @@ describe("buildCodexArgs", () => {
 	it("passes an explicit model through", () => {
 		const pinned = buildCodexArgs("p", "/tmp/s", "gpt-5.1-codex");
 		expect(pinned[pinned.indexOf("--model") + 1]).toBe("gpt-5.1-codex");
+	});
+
+	it("attaches images before a -- so they never swallow the prompt", () => {
+		const withImages = buildCodexArgs("look", "/tmp/s", undefined, ["/tmp/s/a.jpg"]);
+		expect(withImages.slice(-4)).toEqual(["--image", "/tmp/s/a.jpg", "--", "look"]);
+	});
+});
+
+describe("buildCodexResumeArgs", () => {
+	const args = buildCodexResumeArgs("thread-1", "and again", undefined, ["/s/h.jpg"]);
+
+	it("resumes the thread with the same containment as a fresh run", () => {
+		expect(args.slice(0, 3)).toEqual(["exec", "resume", "--json"]);
+		expect(args).toContain('sandbox_mode="workspace-write"');
+		expect(args).toContain("sandbox_workspace_write.network_access=false");
+		expect(args).not.toContain("--model");
+		expect(args.slice(-3)).toEqual(["--", "thread-1", "and again"]);
+		expect(args).toContain("/s/h.jpg");
 	});
 });

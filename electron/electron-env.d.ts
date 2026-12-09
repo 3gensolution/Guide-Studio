@@ -38,9 +38,15 @@ interface UpdateEvent {
 	manual?: boolean;
 }
 
-type ClaudeSessionResult = {
+type CreatorResult = {
 	success: boolean;
-	session?: import("./claude-runtime/creator").CreatorSession;
+	session?: import("./claude-runtime/create/creatorSession").CreatorSession;
+	error?: string;
+};
+
+type ClaudeEditResult = {
+	success: boolean;
+	session?: import("./claude-runtime/edit/editSession").EditSession;
 	error?: string;
 };
 
@@ -868,7 +874,7 @@ interface Window {
 			error?: string;
 		}>;
 
-		// ── AI Video Creator ──
+		// ── AI Creator — a chat with Claude Code or Codex; Guide Studio only shows what it makes ──
 		/** Every supported agent CLI at once, so the picker can show both. */
 		agentDetect: () => Promise<{
 			success: boolean;
@@ -878,54 +884,95 @@ interface Window {
 			>;
 			error?: string;
 		}>;
-		claudeSkills: () => Promise<{
-			success: boolean;
-			skills: Array<{ id: string; name: string; description: string }>;
-		}>;
-		claudePlan: (input: {
-			request: string;
-			agent?: import("./claude-runtime/agents").AgentId;
-			format?: "landscape" | "vertical" | "square";
-			targetSeconds?: number;
+		creatorCreate: (input: {
+			agent: import("./claude-runtime/agents").AgentId;
 			model?: string;
-			look?: "animated" | "motion" | "cards" | "whiteboard";
-			creativeSkill?: "explainer-motion" | "product-launch" | "product-update" | "brand-reveal";
-			visualSource?: "stock" | "generated";
-			referenceAssetIds?: string[];
-		}) => Promise<ClaudeSessionResult>;
-		claudePreview: (sessionId: string) => Promise<ClaudeSessionResult>;
-		claudeReviewShots: (sessionId: string, updates: unknown) => Promise<ClaudeSessionResult>;
-		/** Ask the agent to change the animated video, optionally one scene only. */
-		claudeAnimatedRevise: (
+		}) => Promise<CreatorResult>;
+		/** Switch which agent answers next; the other starts its own conversation. */
+		creatorSetAgent: (
 			sessionId: string,
-			input: { instruction: string; sceneId?: string },
-		) => Promise<ClaudeSessionResult>;
-		/** Edit an animated scene's copy (or, without sceneId, the video's brand colours). */
-		claudeAnimatedSetValues: (
+			input: { agent: import("./claude-runtime/agents").AgentId; model?: string },
+		) => Promise<CreatorResult>;
+		creatorSend: (
 			sessionId: string,
-			input: { sceneId?: string; values: Record<string, string | number | boolean> },
-		) => Promise<ClaudeSessionResult>;
-		claudeSetFinishing: (sessionId: string, input: unknown) => Promise<ClaudeSessionResult>;
-		claudeRender: (sessionId: string) => Promise<ClaudeSessionResult>;
-		claudeCreateMaster: (sessionId: string) => Promise<ClaudeSessionResult>;
-		claudeCreateInterchange: (sessionId: string) => Promise<ClaudeSessionResult>;
-		claudeSession: (sessionId: string) => Promise<ClaudeSessionResult>;
-		claudeSessions: () => Promise<{
+			input: {
+				text: string;
+				marks?: import("./claude-runtime/create/creatorWorkspace").CreatorMark[];
+			},
+		) => Promise<CreatorResult>;
+		/** Pick files to copy into the conversation's inputs/ folder. */
+		creatorAttach: (sessionId: string) => Promise<CreatorResult & { cancelled?: boolean }>;
+		creatorRemoveAttachment: (sessionId: string, relPath: string) => Promise<CreatorResult>;
+		/** A still of a media file (at a time, for video), as a data URL. */
+		creatorFrame: (
+			sessionId: string,
+			relPath: string,
+			atMs?: number,
+		) => Promise<{ success: boolean; dataUrl?: string; error?: string }>;
+		creatorOpenInEditor: (
+			sessionId: string,
+			relPath: string,
+		) => Promise<{ success: boolean; error?: string }>;
+		creatorReveal: (
+			sessionId: string,
+			relPath?: string,
+		) => Promise<{ success: boolean; error?: string }>;
+		creatorGet: (sessionId: string) => Promise<CreatorResult>;
+		creatorList: () => Promise<{
 			success: boolean;
-			sessions: import("./claude-runtime/creator").CreatorSession[];
+			sessions: import("./claude-runtime/create/creatorSession").CreatorSession[];
 		}>;
-		claudeCancel: (sessionId: string) => Promise<{ success: boolean }>;
-		claudeDiscard: (sessionId: string) => Promise<{ success: boolean }>;
-		claudeClearMedia: (sessionId: string) => Promise<ClaudeSessionResult>;
-		claudeInsertIntoEditor: (sessionId: string) => Promise<{ success: boolean; error?: string }>;
-		onClaudeActivity: (
-			callback: (activity: import("./claude-runtime/events").ClaudeActivity) => void,
+		creatorCancel: (sessionId: string) => Promise<{ success: boolean }>;
+		creatorDiscard: (sessionId: string) => Promise<{ success: boolean }>;
+		onCreatorSession: (
+			callback: (session: import("./claude-runtime/create/creatorSession").CreatorSession) => void,
 		) => () => void;
-		onClaudeRenderProgress: (
-			callback: (payload: { sessionId: string; percent: number }) => void,
+		onCreatorActivity: (
+			callback: (payload: {
+				sessionId: string;
+				activity: import("./claude-runtime/events").ClaudeActivity;
+			}) => void,
 		) => () => void;
 		onClaudeInsertClip: (
 			callback: (payload: { videoPath: string; title: string }) => void,
+		) => () => void;
+
+		// Claude edit — Claude edits footage; the editor draws project.json
+		claudeEditCreate: (input: {
+			/** Edit the video already open in the editor instead of picking files. */
+			useEditorVideo?: string;
+			format?: "landscape" | "vertical" | "square";
+			model?: string;
+			title?: string;
+		}) => Promise<ClaudeEditResult & { cancelled?: boolean }>;
+		claudeEditSend: (
+			sessionId: string,
+			input: {
+				text: string;
+				highlights?: import("./claude-runtime/edit/editTurn").EditHighlight[];
+			},
+		) => Promise<ClaudeEditResult>;
+		claudeEditSaveProject: (sessionId: string, project: unknown) => Promise<ClaudeEditResult>;
+		/** The raw source frame under a timeline moment, as a data URL. */
+		claudeEditFrame: (
+			sessionId: string,
+			timelineMs: number,
+		) => Promise<{ success: boolean; dataUrl?: string; error?: string }>;
+		claudeEditGet: (sessionId: string) => Promise<ClaudeEditResult>;
+		claudeEditList: () => Promise<{
+			success: boolean;
+			sessions: import("./claude-runtime/edit/editSession").EditSession[];
+		}>;
+		claudeEditCancel: (sessionId: string) => Promise<{ success: boolean }>;
+		claudeEditDiscard: (sessionId: string) => Promise<{ success: boolean }>;
+		onClaudeEditSession: (
+			callback: (session: import("./claude-runtime/edit/editSession").EditSession) => void,
+		) => () => void;
+		onClaudeEditActivity: (
+			callback: (payload: {
+				sessionId: string;
+				activity: import("./claude-runtime/events").ClaudeActivity;
+			}) => void,
 		) => () => void;
 
 		// Project browser

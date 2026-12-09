@@ -19,23 +19,26 @@
 //   * a wall-clock timeout kills a run that stops making progress
 
 import { spawn } from "node:child_process";
-import fs from "node:fs";
 import os from "node:os";
 import { type AgentId, agentLabel } from "./agents";
 import { augmentedPathEnv } from "./detect";
 import { type ClaudeActivity, consumeChunk } from "./events";
-import type { WorkspacePaths } from "./workspace";
 
 /** File tools only, scoped to the session folder. */
 export const ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "TodoWrite"] as const;
 export const DENIED_TOOLS = ["Bash", "WebSearch", "WebFetch", "Task", "NotebookEdit"] as const;
 
 export const DEFAULT_MODEL = "claude-opus-5";
+
+/** The folder a run is confined to. It is the process cwd and the only `--add-dir`. */
+export interface AgentWorkspace {
+	root: string;
+}
 export const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 
 export interface RunClaudeOptions {
 	binaryPath: string;
-	workspace: WorkspacePaths;
+	workspace: AgentWorkspace;
 	prompt: string;
 	model?: string;
 	timeoutMs?: number;
@@ -47,6 +50,8 @@ export interface RunClaudeOptions {
 	 * command outside the listed prefixes is still refused in print mode.
 	 */
 	extraAllowedTools?: string[];
+	/** Continue an earlier conversation instead of starting a fresh one. */
+	resumeSessionId?: string;
 }
 
 /** What a parser does with a chunk: emit activities, keep the partial line. */
@@ -86,11 +91,13 @@ export function buildArgs(
 	workspaceRoot: string,
 	model: string,
 	extraAllowedTools: string[] = [],
+	resumeSessionId?: string,
 ): string[] {
 	const grantsShell = extraAllowedTools.some((tool) => tool.startsWith("Bash("));
 	return [
 		"-p",
 		prompt,
+		...(resumeSessionId ? ["--resume", resumeSessionId] : []),
 		"--output-format",
 		"stream-json",
 		// stream-json in print mode only emits the full envelope stream with
@@ -245,34 +252,38 @@ export async function runAgentProcess(options: RunAgentProcessOptions): Promise<
 	});
 }
 
+/**
+ * Claude Code reports a spent subscription window as a bare
+ * "Claude AI usage limit reached|<epoch seconds>". Say what it means and
+ * when it resets, in the user's local time.
+ */
+export function explainClaudeError(message: string | undefined): string | undefined {
+	const match = message ? /usage limit reached\|?(\d{9,})?/i.exec(message) : null;
+	if (!match) return undefined;
+	const resetsAt = match[1] ? new Date(Number(match[1]) * 1000) : undefined;
+	const when = resetsAt
+		? ` It resets at ${resetsAt.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}.`
+		: "";
+	return `Your Claude usage limit was reached, so Claude Code stopped.${when} Try again then, or switch the agent to Codex.`;
+}
+
 export async function runClaude(options: RunClaudeOptions): Promise<RunClaudeResult> {
 	const model = options.model || DEFAULT_MODEL;
 	return await runAgentProcess({
 		agent: "claude",
 		binaryPath: options.binaryPath,
-		args: buildArgs(options.prompt, options.workspace.root, model, options.extraAllowedTools),
+		args: buildArgs(
+			options.prompt,
+			options.workspace.root,
+			model,
+			options.extraAllowedTools,
+			options.resumeSessionId,
+		),
 		cwd: options.workspace.root,
 		consume: consumeChunk,
+		explainError: explainClaudeError,
 		timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 		...(options.signal ? { signal: options.signal } : {}),
 		...(options.onActivity ? { onActivity: options.onActivity } : {}),
 	});
-}
-
-/** Read the storyboard the agent was asked to write. Missing file is a normal failure. */
-export function readStoryboardFile(
-	paths: WorkspacePaths,
-	agent: AgentId = "claude",
-): { raw?: unknown; error?: string } {
-	if (!fs.existsSync(paths.storyboardPath)) {
-		return { error: `${agentLabel(agent)} finished without writing output/storyboard.json.` };
-	}
-	let text: string;
-	try {
-		text = fs.readFileSync(paths.storyboardPath, "utf8");
-	} catch (error) {
-		return { error: error instanceof Error ? error.message : "Could not read the storyboard." };
-	}
-	if (!text.trim()) return { error: "The storyboard file was empty." };
-	return { raw: text };
 }
